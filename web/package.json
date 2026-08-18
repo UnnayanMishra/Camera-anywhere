@@ -1,0 +1,17 @@
+{
+  "name": "anywhere-camera-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sender page + WebSocket signaling for Anywhere Camera",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ioredis": "^6.0.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@vercel/config": "^0.6.1"
+  }
+}

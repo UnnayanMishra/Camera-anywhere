@@ -1,0 +1,73 @@
+%% Anywhere Camera — Connection sequence (what happens, in order)
+%% Render at https://mermaid.live
+
+sequenceDiagram
+    autonumber
+    actor You as You (Mac)
+    participant App as Anywhere Camera app
+    participant WS as Vercel /api/ws
+    participant R as Upstash Redis
+    actor Them as Remote person
+    participant Send as Sender page<br/>(index.html)
+
+    Note over App: App launches → auto-creates<br/>"Camera 1" with random 6-char room code
+
+    App->>WS: {type:"create", room:"aawgpr"}
+    WS->>R: SET room:aawgpr:receiver = 1 (TTL 1h)
+    WS->>R: SUBSCRIBE room:aawgpr
+    WS-->>App: {type:"created"}
+    Note over App: Shows QR + link<br/>https://…/?room=aawgpr
+
+    You->>Them: sends the link (WhatsApp, email, QR scan…)
+
+    Them->>Send: opens link, taps "Share my camera"
+    Send->>Send: getUserMedia() → browser permission prompt
+    Note over Send: ⚠️ Requires HTTPS —<br/>that's why it must be hosted, not localhost
+
+    Send->>WS: {type:"join", room:"aawgpr"}
+    WS->>R: GET room:aawgpr:receiver → exists?
+    alt receiver not present
+        WS-->>Send: {type:"error", error:"room-not-found"}
+    else receiver present
+        WS->>R: SET room:aawgpr:sender = 1
+        WS-->>Send: {type:"joined"}
+        WS->>R: PUBLISH room:aawgpr {peer-joined}
+        R-->>WS: fan-out to the receiver's instance
+        WS-->>App: {type:"peer-joined"}
+    end
+
+    Note over Send,App: --- WebRTC negotiation (SDP + ICE) ---
+    Send->>WS: signal {sdp: offer}
+    WS->>R: PUBLISH room:aawgpr
+    R-->>WS: fan-out
+    WS-->>App: signal {sdp: offer}
+    App->>WS: signal {sdp: answer}
+    WS->>R: PUBLISH → fan-out
+    WS-->>Send: signal {sdp: answer}
+
+    par ICE candidate exchange
+        Send->>WS: signal {candidate}
+        WS-->>App: signal {candidate}
+    and
+        App->>WS: signal {candidate}
+        WS-->>Send: signal {candidate}
+    end
+
+    Note over Send,App: STUN discovers public addresses<br/>(stun.l.google.com / stun.cloudflare.com)
+
+    Send-->>App: 🎥 ENCRYPTED P2P MEDIA — direct, never via Vercel
+
+    Note over App: Preview shows live video<br/>"Live — remote camera connected"
+
+    rect rgb(28,36,54)
+        Note over App,Send: HAND-OFF TO OBS (system-wide camera)
+        You->>App: ticks "Use as system-wide camera (via OBS)"
+        App->>WS: disconnect (releases the room)
+        Note over App: Only ONE receiver may own a room —<br/>otherwise both answer and fight
+        You->>App: copies view.html URL into OBS Browser Source
+        Note over WS: OBS's view.html connects as the new receiver
+        WS-->>Send: {type:"peer-joined"}
+        Send->>Send: createPeer() → fresh offer
+        Note over Send: Renegotiation is required —<br/>the old offer was consumed by the app
+        Send-->>WS: new offer → … → OBS
+    end

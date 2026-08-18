@@ -1,0 +1,69 @@
+# XcodeGen spec (https://github.com/yonaskolb/XcodeGen) for the two native
+# macOS targets this project needs. We use XcodeGen instead of hand-editing
+# a .xcodeproj so this stays reviewable as plain text and reproducible by
+# anyone with Xcode installed — matches the "reuse a real tool, don't
+# hand-roll pbxproj XML" principle.
+#
+# Install once:  brew install xcodegen
+# Generate:      xcodegen generate   (run from this macos/ directory)
+# Then build with the DEVELOPMENT_TEAM env var set to your Apple Team ID,
+# see ../README-BUILD.md for the full first-time walkthrough.
+
+name: AnywhereCameraNative
+options:
+  bundleIdPrefix: com.anywherecamera.app
+  deploymentTarget:
+    macOS: "13.0"
+  developmentLanguage: en
+
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: $(DEVELOPMENT_TEAM)
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  CameraExtension:
+    type: system-extension
+    platform: macOS
+    sources:
+      - path: Extension
+      - path: Shared
+    info:
+      path: Extension/Info.plist
+      properties:
+        CFBundleDisplayName: Anywhere Camera
+    settings:
+      base:
+        PRODUCT_NAME: CameraExtension
+        PRODUCT_BUNDLE_IDENTIFIER: com.anywherecamera.app.camera-extension
+        CODE_SIGN_ENTITLEMENTS: Extension/CameraExtension.entitlements
+        SKIP_INSTALL: NO
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_HARDENED_RUNTIME: YES
+
+  CameraBridge:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Bridge
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_NAME: CameraBridge
+        PRODUCT_BUNDLE_IDENTIFIER: com.anywherecamera.app.camera-bridge
+        CODE_SIGN_ENTITLEMENTS: Bridge/CameraBridge.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+
+  ExtensionInstaller:
+    type: tool
+    platform: macOS
+    sources:
+      - path: ExtensionInstaller
+    settings:
+      base:
+        PRODUCT_NAME: ExtensionInstaller
+        PRODUCT_BUNDLE_IDENTIFIER: com.anywherecamera.app.extension-installer
+        ENABLE_HARDENED_RUNTIME: YES

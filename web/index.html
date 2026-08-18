@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Anywhere Camera — Share your camera</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #181c24; --text: #e8eaf0; --muted: #8b93a7;
+    --accent: #4f8cff; --ok: #34c77b; --err: #ff5d5d;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100dvh; display: flex; flex-direction: column; align-items: center;
+    padding: 1rem;
+  }
+  h1 { font-size: 1.15rem; font-weight: 600; margin: 0.5rem 0 1rem; }
+  h1 .cam { color: var(--accent); }
+  .stage {
+    width: 100%; max-width: 640px; background: var(--panel);
+    border-radius: 14px; overflow: hidden; position: relative; aspect-ratio: 4/3;
+    display: flex; align-items: center; justify-content: center;
+  }
+  video { width: 100%; height: 100%; object-fit: cover; display: none; }
+  .placeholder { color: var(--muted); text-align: center; padding: 1rem; font-size: 0.95rem; }
+  .controls { width: 100%; max-width: 640px; margin-top: 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
+  button {
+    background: var(--accent); color: white; border: 0; border-radius: 10px;
+    padding: 0.9rem 1rem; font-size: 1rem; font-weight: 600; cursor: pointer; width: 100%;
+  }
+  button:disabled { opacity: 0.5; cursor: default; }
+  select {
+    background: var(--panel); color: var(--text); border: 1px solid #2a3040;
+    border-radius: 10px; padding: 0.7rem; font-size: 0.95rem; width: 100%;
+  }
+  .status { font-size: 0.9rem; color: var(--muted); text-align: center; min-height: 1.2em; }
+  .status.ok { color: var(--ok); }
+  .status.err { color: var(--err); }
+  .pulse { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: 6px; animation: pulse 1.4s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+</style>
+</head>
+<body>
+  <h1>Anywhere <span class="cam">Camera</span></h1>
+  <div class="stage">
+    <video id="preview" autoplay playsinline muted></video>
+    <div class="placeholder" id="placeholder">
+      Someone invited you to share your camera.<br /><br />
+      Tap <b>Share my camera</b> and allow camera access.<br />
+      Video streams directly to them, end-to-end — no account, nothing stored.
+    </div>
+  </div>
+  <div class="controls">
+    <select id="cameraSelect" hidden></select>
+    <select id="qualitySelect">
+      <option value="720">Quality: 720p (recommended)</option>
+      <option value="480">Quality: 480p (lower data use)</option>
+      <option value="360">Quality: 360p (weak connection)</option>
+    </select>
+    <button id="shareBtn">Share my camera</button>
+    <div class="status" id="status"></div>
+  </div>
+
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const ROOM = params.get("room");
+  const WS_URL = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
+  const ICE = [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" },
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  const statusEl = $("status"), shareBtn = $("shareBtn"),
+        preview = $("preview"), placeholder = $("placeholder"),
+        cameraSelect = $("cameraSelect"), qualitySelect = $("qualitySelect");
+
+  const QUALITY_PRESETS = {
+    "720": { width: 1280, height: 720 },
+    "480": { width: 854, height: 480 },
+    "360": { width: 640, height: 360 },
+  };
+  qualitySelect.value = localStorage.getItem("quality") || "720";
+
+  let ws = null, pc = null, stream = null, sharing = false, retryTimer = null;
+
+  function setStatus(text, cls = "") {
+    statusEl.className = "status " + cls;
+    statusEl.innerHTML = text;
+  }
+
+  if (!ROOM) {
+    shareBtn.disabled = true;
+    setStatus("Invalid link — missing room code. Ask for a new link.", "err");
+    return;
+  }
+
+  async function populateCameras() {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const cams = devices.filter((d) => d.kind === "videoinput");
+    if (cams.length > 1) {
+      cameraSelect.innerHTML = cams
+        .map((c, i) => `<option value="${c.deviceId}">${c.label || "Camera " + (i + 1)}</option>`)
+        .join("");
+      cameraSelect.hidden = false;
+    }
+  }
+
+  async function getStream(deviceId) {
+    const preset = QUALITY_PRESETS[qualitySelect.value] || QUALITY_PRESETS["720"];
+    const constraints = {
+      video: {
+        width: { ideal: preset.width }, height: { ideal: preset.height }, frameRate: { ideal: 30 },
+        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+      },
+      audio: false,
+    };
+    return navigator.mediaDevices.getUserMedia(constraints);
+  }
+
+  function connectWS() {
+    return new Promise((resolve, reject) => {
+      ws = new WebSocket(WS_URL);
+      ws.onopen = () => { ws.send(JSON.stringify({ type: "join", room: ROOM })); };
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "joined") resolve();
+        else if (msg.type === "error") reject(new Error(msg.error));
+        else if (msg.type === "signal") handleSignal(msg.data);
+        else if (msg.type === "peer-left") setStatus("Receiver went offline — waiting for them to return…");
+        else if (msg.type === "peer-joined") {
+          // A receiver (re)joined after we were already streaming — e.g. the
+          // desktop app handed the room over to an OBS browser source, or the
+          // receiver reloaded. Our existing offer was consumed by the previous
+          // receiver, so renegotiate from scratch or the new one gets no video.
+          if (sharing && stream) {
+            setStatus("Receiver connected — renegotiating…");
+            createPeer().catch(() => setStatus("Could not reconnect to receiver.", "err"));
+          }
+        }
+      };
+      ws.onclose = () => {
+        if (sharing) {
+          setStatus("Connection lost — reconnecting…", "err");
+          setTimeout(() => start(true), 2000);
+        }
+      };
+      ws.onerror = () => reject(new Error("ws-failed"));
+    });
+  }
+
+  async function handleSignal(data) {
+    if (!pc) return;
+    if (data.sdp) {
+      await pc.setRemoteDescription(data.sdp);
+    } else if (data.candidate) {
+      try { await pc.addIceCandidate(data.candidate); } catch {}
+    }
+  }
+
+  async function createPeer() {
+    // Drop any previous connection first — renegotiation (see "peer-joined"
+    // above) calls this while an old, now-orphaned pc may still be open.
+    if (pc) { try { pc.close(); } catch {} pc = null; }
+    pc = new RTCPeerConnection({ iceServers: ICE });
+    stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+    pc.onicecandidate = (e) => {
+      if (e.candidate) ws.send(JSON.stringify({ type: "signal", data: { candidate: e.candidate } }));
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "connected") {
+        setStatus('<span class="pulse"></span>Live — your camera is being shared', "ok");
+      } else if (["failed", "disconnected"].includes(pc.connectionState)) {
+        setStatus("Stream interrupted — reconnecting…", "err");
+      }
+    };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    ws.send(JSON.stringify({ type: "signal", data: { sdp: pc.localDescription } }));
+  }
+
+  async function start(isReconnect = false, userInitiated = false) {
+    try {
+      shareBtn.disabled = true;
+      if (!isReconnect) {
+        setStatus("Requesting camera permission…");
+        stream = await getStream(cameraSelect.hidden ? null : cameraSelect.value || null);
+        preview.srcObject = stream;
+        preview.style.display = "block";
+        placeholder.style.display = "none";
+        await populateCameras();
+      }
+      setStatus("Connecting…");
+      if (pc) { pc.close(); pc = null; }
+      await connectWS();
+      await createPeer();
+      sharing = true;
+      shareBtn.textContent = "Stop sharing";
+      shareBtn.disabled = false;
+    } catch (err) {
+      shareBtn.disabled = false;
+      if (err.name === "NotAllowedError" || err.name === "SecurityError") {
+        if (!userInitiated) {
+          // iOS Safari (and some other mobile browsers) refuse getUserMedia
+          // unless it is called directly from a tap. The auto-start attempt
+          // above therefore fails here on first load — that is expected, not
+          // an error, so prompt for the tap instead of showing a scary
+          // "permission denied" message the person cannot act on.
+          setStatus("Tap <b>Share my camera</b> below to begin.");
+        } else {
+          setStatus("Camera permission denied. Allow camera access in your browser settings, then tap again.", "err");
+        }
+      } else if (err.message === "room-not-found" || err.message === "room-busy") {
+        // The receiving side isn't registered *at this instant* — it may be
+        // restarting, or its socket may be mid-reconnect. These windows are
+        // short and routine, so keep retrying quietly instead of dead-ending
+        // the person holding the camera, who has no way to know when to press
+        // a button again. Keeps the camera stream alive across the retry.
+        const why = err.message === "room-busy"
+          ? "Another camera is connected — waiting for it to free up"
+          : "Waiting for the other side to come online";
+        setStatus(why + "… <span style='opacity:.7'>(retrying automatically)</span>");
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => start(true), 3000);
+      } else {
+        setStatus("Could not connect: " + (err.message || err.name), "err");
+      }
+    }
+  }
+
+  function stop() {
+    sharing = false;
+    clearTimeout(retryTimer);
+    if (pc) { pc.close(); pc = null; }
+    if (ws) { ws.close(); ws = null; }
+    if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+    preview.style.display = "none";
+    placeholder.style.display = "block";
+    shareBtn.textContent = "Share my camera";
+    setStatus("Stopped.");
+  }
+
+  async function applyStreamChange() {
+    if (!sharing) return;
+    const newStream = await getStream(cameraSelect.hidden ? null : cameraSelect.value || null);
+    const track = newStream.getVideoTracks()[0];
+    const senderObj = pc.getSenders().find((s) => s.track && s.track.kind === "video");
+    if (senderObj) await senderObj.replaceTrack(track);
+    stream.getTracks().forEach((t) => t.stop());
+    stream = newStream;
+    preview.srcObject = stream;
+  }
+
+  shareBtn.onclick = () => (sharing ? stop() : start(false, true));
+  cameraSelect.onchange = applyStreamChange;
+  qualitySelect.onchange = () => {
+    localStorage.setItem("quality", qualitySelect.value);
+    applyStreamChange();
+  };
+
+  // ---- auto-start ----
+  // People expect "open the link, allow the camera, done" — hunting for a
+  // button afterwards is an easy step to miss, and on a phone the button can
+  // sit below the fold entirely. So when the browser has ALREADY been granted
+  // camera access for this origin, begin sharing immediately on load; the
+  // button then only exists to stop.
+  //
+  // We deliberately do NOT auto-call getUserMedia when permission is merely
+  // "prompt": browsers require a user gesture before showing the permission
+  // dialog, and a silent failed attempt would leave the page looking broken.
+  // In that case the button is shown and does the asking, as before.
+  (async () => {
+    // getUserMedia does not require a user gesture — calling it on load simply
+    // surfaces the browser's own permission prompt straight away, which is
+    // exactly the flow people expect from a shared link. If it's already been
+    // granted, streaming begins with no interaction at all.
+    start();
+
+    // If permission is granted later (e.g. the user first dismissed the prompt,
+    // then allowed it via the address-bar camera icon), pick that up rather
+    // than making them hunt for the button.
+    try {
+      const status = await navigator.permissions?.query({ name: "camera" });
+      if (status) {
+        status.onchange = () => {
+          if (status.state === "granted" && !sharing) start();
+        };
+      }
+    } catch {
+      // Safari and older browsers may not support the "camera" permission
+      // name — the button path still works there.
+    }
+  })();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	CameraBridge is embedded in the main app's Contents/MacOS and runs
+	unsandboxed (it's a spawned child of our own signed app, not a
+	Store/sandboxed target) so it can freely open the Mach service the
+	sandboxed extension whitelisted. No special entitlements needed here
+	beyond the app's own code signature matching the extension's Team ID,
+	which is what authorizes the Mach lookup on the extension's side.
+	-->
+</dict>
+</plist>

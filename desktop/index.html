@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Anywhere Camera</title>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+
+  <body>
+    <main class="app">
+      <header>
+        <h1>Anywhere <span class="accent">Camera</span></h1>
+        <div class="server-row">
+          <label for="serverUrl">Server</label>
+          <input id="serverUrl" spellcheck="false" placeholder="https://web-lyart-rho-78.vercel.app" />
+          <span id="serverDot" class="dot off" title="Signaling connection"></span>
+        </div>
+      </header>
+
+      <section class="content">
+        <div class="left">
+          <div class="stage">
+            <video id="remoteVideo" autoplay playsinline muted></video>
+            <div class="stage-overlay" id="stageOverlay">
+              <p id="stageMsg">Click <b>+ Add Camera</b> to create an invite link.</p>
+            </div>
+          </div>
+          <div class="stats" id="stats"></div>
+        </div>
+
+        <div class="right">
+          <button id="setupBtn">+ Add Camera</button>
+
+          <div class="camera-list" id="cameraList"></div>
+
+          <div class="invite" id="invitePanel" hidden>
+            <canvas id="qrCanvas"></canvas>
+            <div class="link-row">
+              <input id="inviteLink" readonly spellcheck="false" />
+              <button id="copyBtn" class="small">Copy</button>
+            </div>
+            <p class="hint">
+              Send this link to anyone. When they open it and allow camera
+              access, their camera appears here.
+            </p>
+            <div class="obs-box">
+              <label class="obs-toggle">
+                <input type="checkbox" id="obsMode" />
+                <span>Use as system-wide camera (via OBS)</span>
+              </label>
+              <p class="hint" id="obsHint" hidden>
+                This app has released the camera so OBS can take it.
+                In OBS: <b>Sources → + → Browser</b>, paste the URL below,
+                set 1280×720, then click <b>Start Virtual Camera</b>.
+              </p>
+              <div class="link-row" id="obsLinkRow" hidden>
+                <input id="obsLink" readonly spellcheck="false" />
+                <button id="copyObsBtn" class="small">Copy</button>
+              </div>
+            </div>
+          </div>
+          <div class="status" id="status"></div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

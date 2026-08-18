@@ -1,0 +1,76 @@
+%% Anywhere Camera — System Architecture
+%% Render at https://mermaid.live or any Mermaid-capable viewer.
+%%
+%% Legend:
+%%   Solid arrows  = live data / media
+%%   Dotted arrows = signalling & control (no media)
+%%   Green nodes   = working today
+%%   Amber nodes   = code complete, not yet built/installed
+%%   Grey nodes    = documented plan only, no code
+
+flowchart TB
+
+    subgraph REMOTE["🌍 REMOTE PERSON — anywhere in the world"]
+        RB["Browser<br/><b>index.html</b> (sender page)<br/>getUserMedia → camera"]
+    end
+
+    subgraph CLOUD["☁️ VERCEL — web-lyart-rho-78.vercel.app"]
+        STATIC["Static hosting<br/><b>index.html</b> · <b>view.html</b>"]
+        WSFN["Vercel Function <b>/api/ws</b><br/>(rewritten from /ws)<br/>WebSocket signalling relay"]
+        REDIS[("Upstash Redis<br/>pub/sub + presence keys<br/>bridges function instances")]
+    end
+
+    subgraph LOCAL["💻 YOUR MAC"]
+        APP["<b>Anywhere Camera</b> app (Tauri v2)<br/>QR + link · camera list · preview"]
+
+        subgraph PATHA["PATH A — working today"]
+            VIEW["<b>view.html</b> in OBS Browser Source"]
+            OBS["OBS Studio"]
+            OBSVC["OBS Virtual Camera<br/>(Apple-signed CMIO extension)"]
+        end
+
+        subgraph PATHB["PATH B — code complete, not built"]
+            FS["frameSender.ts<br/>canvas → RGBA frames"]
+            RUST["camera_bridge.rs<br/>localhost WS relay"]
+            SWIFT["CameraBridge (Swift)<br/>RGBA→BGRA · IOSurface · XPC"]
+            CMIO["CameraExtension<br/>'Anywhere Camera' device"]
+        end
+
+        CONSUMERS["📹 Zoom · Google Meet · FaceTime<br/>Photo Booth · any camera app"]
+    end
+
+    %% ---- signalling (no media) ----
+    APP -.->|"1 create room"| WSFN
+    RB  -.->|"2 join room"| WSFN
+    WSFN -.-> REDIS
+    REDIS -.->|"relays SDP + ICE<br/>across instances"| WSFN
+    WSFN -.->|"3 offer / answer / ICE"| RB
+    WSFN -.->|"3 offer / answer / ICE"| APP
+    STATIC -.->|"serves pages"| RB
+    STATIC -.->|"serves pages"| VIEW
+
+    %% ---- media (peer-to-peer, never touches the server) ----
+    RB ==>|"<b>4 WebRTC media — P2P, encrypted</b><br/>never passes through Vercel"| APP
+    RB ==>|"WebRTC media"| VIEW
+
+    %% ---- path A ----
+    APP -.->|"hands room over<br/>(OBS mode checkbox)"| VIEW
+    VIEW ==> OBS
+    OBS ==> OBSVC
+    OBSVC ==> CONSUMERS
+
+    %% ---- path B ----
+    APP ==> FS
+    FS ==>|"RGBA over localhost WS"| RUST
+    RUST ==>|"stdin pipe"| SWIFT
+    SWIFT ==>|"IOSurface over XPC"| CMIO
+    CMIO ==> CONSUMERS
+
+    classDef ok      fill:#16371f,stroke:#34c77b,stroke-width:2px,color:#e8eaf0
+    classDef pending fill:#3a2f10,stroke:#d9a441,stroke-width:2px,color:#e8eaf0
+    classDef plan    fill:#22262e,stroke:#5a6272,stroke-width:1px,color:#8b93a7
+    classDef infra   fill:#132033,stroke:#4f8cff,stroke-width:2px,color:#e8eaf0
+
+    class RB,STATIC,APP,VIEW,OBS,OBSVC,CONSUMERS ok
+    class WSFN,REDIS infra
+    class FS,RUST,SWIFT,CMIO pending

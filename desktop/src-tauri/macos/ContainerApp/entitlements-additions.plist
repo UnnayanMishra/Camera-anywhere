@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	Reference only — Tauri generates the main app's own entitlements file
+	(src-tauri/entitlements.plist, wired up in tauri.conf.json's
+	bundle.macOS.entitlements once M2 build is being finalized). Merge
+	these two keys into that file rather than replacing it:
+	-->
+	<key>com.apple.developer.system-extension.install</key>
+	<true/>
+	<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
+	<array>
+		<string>com.anywherecamera.app.camera-bridge</string>
+	</array>
+</dict>
+</plist>
